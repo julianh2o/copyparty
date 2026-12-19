@@ -1502,6 +1502,8 @@ class HttpCli(object):
             if (
                 self._want_drive()
                 and (not self.vpath or self.trailing_slash)
+                # Let the existing share unlock form handle denied share URLs.
+                and not (self.args.shr and self.vpath.startswith(self.args.shr1))
                 and "on403" not in self.vn.flags
             ):
                 # static app shell; all data comes from ?ls etc. which check

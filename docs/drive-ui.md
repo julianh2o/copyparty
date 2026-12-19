@@ -20,6 +20,9 @@ it only uses the existing http api, so the server, wire protocol and permissions
   and `?legacy` / `?drive` do nothing special
 * `--drive` (which used to enable it) is still accepted, and does nothing
 
+Password-protected share links show the existing unlock form at the requested path.
+After unlocking, the folder opens in Drive without setting the classic UI cookie.
+
 only the html directory page changes; everything else is served exactly like before:
 `?ls`, `?b`, `?zip` / `?tar`, `?opds`, `?h`, `?doc`, `?k=` dirkeys, files, `.cpr/` resources,
 index.html-for-folders (the `idxh` cookie), opengraph embeds (`--og`), and curl / fetch clients
