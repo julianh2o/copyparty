@@ -89,6 +89,42 @@ class TestShr(unittest.TestCase):
         self.asrv = AuthSrv(self.args, self.log)
         self.conn = tu.VHttpConn(self.args, self.asrv, self.log, b"", True)
 
+    def test_drive_share_login(self):
+        self.args = Cfg(
+            a=["owner:owner-pw"],
+            v=["d2:docs:A,owner"],
+            shr="/links/",
+            shr1="links/",
+            shr_db="a.db",
+            shr_v=False,
+            no_drive=False,
+        )
+        with sqlite3.connect("a.db") as db:
+            db.executemany(
+                "insert into sh values (?, ?, 'docs/d3', 'r', 0, 'owner', 1, 0)",
+                [("locked", "share-pw"), ("open", "")],
+            )
+        db.close()
+        self.cinit()
+        self.addCleanup(self.conn.shutdown)
+        self.conn.hsrv.j2["drive"] = tu.J2_ENV.from_string("DRIVE-UI")
+        with open(os.path.join(tu.E.mod, "web", "splash.html"), "rb") as f:
+            self.conn.hsrv.j2["splash"] = tu.J2_ENV.from_string(
+                f.read().decode("utf-8")
+            )
+
+        for url in ("links/locked/", "links/locked/d4/"):
+            h, body = self.curl(url)
+            self.assertIn(h.split()[1], ("401", "403"))
+            self.assertIn("unlock this share:", body)
+            self.assertIn('name="cppwd"', body)
+            self.assertIn('action="/%s"' % url, body)
+            self.assertNotIn("cpp_legacy", h)
+            self.assertIn(self.curl(url + "?ls")[0].split()[1], ("401", "403"))
+        for url in ("links/open/", "links/locked/?pw=share-pw"):
+            self.assertEqual(self.curl(url)[1], "DRIVE-UI")
+        self.assertIn('"f3"', self.curl("links/locked/?ls&pw=share-pw")[1])
+
     def test1(self):
         self.args = Cfg(
             a=["u1:p1"],
