@@ -422,6 +422,21 @@ html.dark .menu button.red { color: #f28b82; }
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+.sharebadge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: 0 1 auto;
+	max-width: 48%;
+	padding: 2px 6px;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	color: var(--fg2);
+	font-size: 11px;
+	min-width: 0;
+}
+.sharebadge .ico { flex: none; width: 12px; height: 12px; }
+.sharebadge .mode { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .m, .row .s {
 	color: var(--fg2);
 	font-size: 13px;

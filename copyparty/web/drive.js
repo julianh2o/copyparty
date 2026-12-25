@@ -311,7 +311,7 @@ var S = {
 	HIDE = {};  // path -> 1 while it is being deleted or moved away
 
 function lsurl(p) {
-	return SR + p + '?ls';
+	return SR + p + '?ls&drive_shares';
 }
 
 function fetch_ls(p, force) {
@@ -383,6 +383,8 @@ function norm(base, e, dir) {
 		sz: e.sz,
 		ts: e.ts,
 		ext: dir ? '' : (rel.indexOf('.') + 1 ? rel.split('.').pop().toLowerCase() : ''),
+		shareable: !!e.can_share,
+		shareModes: e.share_modes || [],
 		tags: e.tags || {}
 	};
 }
@@ -393,7 +395,9 @@ function items_from(p, js) {
 		ret.push(norm(p, e, true));
 	});
 	(js.files || []).forEach(function (e) {
-		ret.push(norm(p, e, false));
+		var file = norm(p, e, false);
+		file.shareable = !!js.can_share;
+		ret.push(file);
 	});
 	// hide things that are being deleted / moved away (optimistic ui)
 	return ret.filter(function (it) {
@@ -846,10 +850,18 @@ function render_pane() {
 	paint_sel();
 }
 
+function share_badge(it) {
+	var modes = it.shareModes;
+	if (!modes || !modes.length)
+		return null;
+	var label = modes.join(' + ');
+	return h('small.sharebadge', { title: 'Your folder shares: ' + label }, ico('link'), h('span.mode', label));
+}
+
 function row(it, i) {
 	var sp = S.route[0] == '!',
 		el = h('div.row' + (it.dir ? '.dir' : ''), { 'data-i': i, role: 'row', draggable: dragattr() },
-			h('div.nm', fico(it), h('span.t', { title: it.name }, it.name || '/')),
+			h('div.nm', fico(it), h('span.t', { title: it.name }, it.name || '/'), share_badge(it)),
 			sp ? h('div.m', { title: udec(it.path) }, udec(pparent(it.path))) : h('div.m', hdate(it.ts)),
 			h('div.s', it.dir ? '—' : hsize(it.sz)),
 			h('div.ra', starbtn(it), morebtn()));
@@ -876,7 +888,7 @@ function card(it, i) {
 			th.appendChild(fico(it));
 	}
 	var el = h('div.card' + (it.dir ? '.dir' : ''), { 'data-i': i, draggable: dragattr() },
-		h('div.cn', fico(it), h('span.t', { title: it.name }, it.name), starbtn(it), morebtn()),
+		h('div.cn', fico(it), h('span.t', { title: it.name }, it.name), share_badge(it), starbtn(it), morebtn()),
 		th);
 	return el;
 }
@@ -1731,6 +1743,7 @@ function item_acts(sl) {
 			fn: function () { dl_zip(sl, zp); }
 		},
 		{ id: 'link', ic: 'link', t: 'Copy link', dis: !one, tip: one ? null : single, fn: function () { copy_link(one); } },
+		one && !sp && one.shareable && { id: 'share', ic: 'link', t: 'Share…', fn: function () { show_share(one); } },
 		{ id: 'star', ic: allstar ? 'staro' : 'star', t: allstar ? 'Unstar' : 'Star', fn: function () { star_set(sl, !allstar); } },
 		{ id: 'info', ic: 'info', t: 'Details', kb: 'I', dis: !one, tip: one ? null : single, fn: function () { show_details(); } },
 		null,
@@ -1738,6 +1751,50 @@ function item_acts(sl) {
 		mv && { id: 'move', ic: 'mv', t: 'Move to…', fn: function () { show_move(sl); } },
 		rm && { id: 'delete', ic: 'trash', t: 'Delete', kb: 'Del', red: true, fn: function () { do_delete(sl); } }
 	];
+}
+
+function show_share(it) {
+	var pass = h('input#sharepw', { type: 'password', autocomplete: 'new-password', maxlength: 64 }),
+		path = udec(SR + it.path), parent = pparent(it.path),
+		body = h('div', h('p', udec(it.path)), h('label.f', { for: 'sharepw' }, 'Share password (optional; don’t reuse your sign-in password)'), pass,
+			h('p.hint', 'Read-only · expires in 7 days. Without a password, anyone with the link can use it.'));
+	sheet('Share ' + (it.dir ? 'folder' : 'file'), body,
+		[cancel_btn(), h('button.btn.acc', { type: 'submit' }, 'Review')], function () {
+		var pw = pass.value;
+		// The existing share unlock form accepts at most 64 UTF-8 bytes.
+		if (new TextEncoder().encode(pw).length > 64)
+			return toast('Share password must be at most 64 bytes', { err: true });
+		pass.value = '';
+		var sent = false,
+			create = h('button.btn.acc', { type: 'submit' }, 'Create share');
+		sheet('Create a read-only link?', h('div', h('p', udec(it.path)), h('p',
+			(pw ? 'Anyone with the link and password' : 'Anyone with the link') +
+			(it.dir ? ' can browse and download from this folder' : ' can download this file') + ' for 7 days.')),
+			[cancel_btn(), create], function () {
+			if (sent) return;
+			if (!WIN.crypto || !WIN.crypto.getRandomValues)
+				return toast('Cannot generate a secure share link in this browser', { err: true });
+			var key = Array.prototype.map.call(WIN.crypto.getRandomValues(new Uint8Array(18)), function (b) {
+				return ('0' + b.toString(16)).slice(-2);
+			}).join('');
+			sent = create.disabled = true;
+			fetch(SR + '/?share', { method: 'POST', credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ k: key, vp: [path], pw: pw, exp: '10080', perms: ['read'] })
+			}).then(function (r) {
+				return r.text().then(function (txt) {
+					if (r.status != 201 || !/^created share: https?:\/\//.test(txt))
+						throw new Error('Server did not confirm share creation (' + r.status + ')');
+					refresh_soon(parent);
+					sheet('Share created', h('input', { 'aria-label': 'Share link', readonly: true, value: txt.slice(15).trim() }),
+						[h('button.btn', { type: 'button', onclick: close_sheet }, 'Done')]);
+				});
+			}).catch(function (err) {
+				close_sheet();
+				toast(err.message + '. Check your shares before retrying.', { err: true });
+			});
+		});
+	});
 }
 
 function folder_acts() {

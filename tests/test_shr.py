@@ -279,6 +279,87 @@ class TestShr(unittest.TestCase):
 
         self.conn.shutdown()
 
+    def test_drive_share_controls(self):
+        self.args = Cfg(
+            a=["owner:owner-pw", "other:other-pw"],
+            v=[
+                "d2:docs:r:r,other:A,owner:.,owner",
+                "d1:docs/nested:r:A,owner:c,shr_who=no",
+                "d5:admin-only:r:r,other:A,owner:c,shr_who=a",
+            ],
+            shr="/links/",
+            shr1="links/",
+            shr_db="a.db",
+            shr_v=False,
+        )
+        logs = []
+        self.log = lambda src, msg, c=0: logs.append(msg)
+        os.mkdir("d5")
+        os.mkdir("d2/d3/.hidden")
+        db = sqlite3.connect("a.db")
+        with db:
+            db.execute("create table sf (k text, vp text)")
+            db.executemany(
+                "insert into sh values (?, ?, ?, 'r', 0, ?, 1, ?)",
+                [
+                    ("owner-root", "", "docs", "owner", 0),
+                    ("owner-locked", "share-pw", "docs/d3", "owner", 0),
+                    ("owner-expired", "", "docs/d3", "owner", 1),
+                    ("other-link", "", "docs/d3", "other", 0),
+                ],
+            )
+        db.close()
+        self.cinit()
+        self.addCleanup(self.conn.shutdown)
+
+        def listing(path, password="", more="&drive_shares"):
+            h, b = self.curl(path + "?ls" + more + ("&pw=" + password if password else ""))
+            self.assertEqual(h.split()[1], "200")
+            for secret in ("owner-root", "owner-locked", "owner-expired", "other-link", "share-pw"):
+                self.assertNotIn(secret, b)
+            return json.loads(b)
+
+        def dirs(ls):
+            return {x["href"].rstrip("/"): x for x in ls["dirs"]}
+
+        home = dirs(listing("", "owner-pw"))
+        self.assertEqual(home["docs"]["share_modes"], ["link-only"])
+        self.assertTrue(home["admin-only"]["can_share"])
+        self.assertNotIn("can_share", dirs(listing("", "other-pw"))["admin-only"])
+        own = listing("docs/", "owner-pw")
+        self.assertTrue(own["can_share"])
+        self.assertTrue(dirs(own)["d3"]["can_share"])
+        self.assertEqual(dirs(own)["d3"]["share_modes"], ["inherited link-only", "password"])
+        self.assertEqual(dirs(listing("docs/", "other-pw"))["d3"]["share_modes"], ["link-only"])
+
+        sub = dirs(listing("docs/d3/", "owner-pw", "&drive_shares&dots"))
+        self.assertEqual(sub["d4"]["share_modes"], ["inherited link-only", "inherited password"])
+        self.assertNotIn("share_modes", sub[".hidden"])
+        self.assertNotIn("share_modes", dirs(own)["nested"])
+        self.assertNotIn("can_share", dirs(own)["nested"])
+        for ls in (
+            listing("docs/"),
+            listing("docs/", "owner-pw", ""),
+            listing("docs/", "share-pw"),
+            listing("links/owner-root/", "owner-pw"),
+        ):
+            self.assertNotIn("can_share", ls)
+            for row in ls["dirs"]:
+                self.assertNotIn("can_share", row)
+                self.assertNotIn("share_modes", row)
+
+        req = {"k": "new", "vp": ["/docs/nested/"], "pw": "", "exp": "10080", "perms": ["read"]}
+        self.assertEqual(self.post_json("?share&pw=owner-pw", req)[0].split()[1], "400")
+        req.update(k="new-file-link", vp=["/docs/f2"], pw="owner-pw")
+        self.assertEqual(self.post_json("?share&pw=owner-pw", req)[0].split()[1], "400")
+        req["pw"] = "new-file-pw"
+        logs[:] = []
+        h, b = self.post_json("?share&pw=owner-pw", req)
+        self.assertEqual(h.split()[1], "201", "\n".join(logs))
+        self.assertTrue(b.strip().endswith("/links/new-file-link/f2"))
+        self.assertNotIn("new-file-pw", "\n".join(logs))
+        self.assertNotIn("new-file-link", "\n".join(logs))
+
     def ls(self, url: str, auth: bool):
         zs = url + "?ls" + ("&pw=p1" if auth else "")
         h, b = self.curl(zs)

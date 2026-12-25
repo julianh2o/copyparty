@@ -3228,6 +3228,8 @@ class HttpCli(object):
                 zds["hash"] = "%d chunks" % (len(body["hash"]),)
             except:
                 zds = body
+            if "share" in self.uparam:
+                zds = "[share details omitted]"
             t = "POST len=%d type=%s ip=%s user=%s req=%r json=%s"
             self.log(t % (len(json_buf), enc, self.ip, self.uname, self.req, zds))
         except:
@@ -6773,7 +6775,7 @@ class HttpCli(object):
             raise Pebkac(500, "server busy, cannot create share; please retry in a bit")
 
         if self.args.shr_v:
-            self.log("handle_share: " + json.dumps(req, indent=4))
+            self.log("handle_share by %r" % (self.uname,))
 
         skey = req["k"]
         vps = req["vp"]
@@ -6814,7 +6816,7 @@ class HttpCli(object):
         q = "select * from sh where k = ?"
         qr = cur.execute(q, (skey,)).fetchall()
         if qr and qr[0]:
-            self.log("sharekey taken by %r" % (qr,))
+            self.log("requested sharekey already exists")
             raise Pebkac(400, "sharekey %r is already in use" % (skey,))
 
         # ensure user has requested perms
@@ -6856,6 +6858,8 @@ class HttpCli(object):
 
         pw = req.get("pw") or ""
         pw = self.asrv.ah.hash(pw)
+        if pw and self.asrv.acct.get(self.uname) == pw:
+            raise Pebkac(400, "use a different password than your account password")
         now = int(time.time())
         sexp = req["exp"]
         exp = int(sexp) if sexp else 0
@@ -6893,7 +6897,10 @@ class HttpCli(object):
                 skey,
                 fn,
             )
-        self.loud_reply(surl, status=201)
+        self.log("share created by %r" % (self.uname,))
+        self.reply(
+            surl.encode("utf-8") + b"\r\n", status=201, mime="text/plain; charset=utf-8"
+        )
         return True
 
     def handle_rm(self, req: list[str]) -> bool:
@@ -7033,7 +7040,7 @@ class HttpCli(object):
                 "ts": 0,
                 "tags": e_d,
                 "dt": 0,
-                "name": 0,
+                "name": x,
                 "perms": vn.get_perms("", self.uname),
             }
             for x, vn in sorted(vols)
@@ -7049,6 +7056,45 @@ class HttpCli(object):
             "srvinf": "" if self.args.nih else self.args.name,
         }
         return self.tx_ls(ls)
+
+    def _drive_shares(self, ls: dict[str, Any]) -> None:
+        un = self.uname
+        if un == "*" or un.startswith("s_") or not self.args.shr:
+            return
+
+        root = self.asrv.vfs
+        now = time.time()
+        # Only annotate entries already admitted to this listing, at the resolved
+        # source volume (not across a nested mount or on a share alias).
+        def inspect(vp: str, item: dict[str, Any], folder: bool) -> None:
+            vn, rem = root._find(vp)
+            if not vn.realpath or vn.shr_src or un not in vn.axs.uread:
+                return
+            who = vn.flags.get("shr_who")
+            if who == "auth" or (who == "a" and un in vn.axs.uadmin):
+                item["can_share"] = True
+            if not folder or not vn.folder_shares:
+                return
+            modes = []
+            hidden = inherited = False
+            while True:
+                for pw, mode in [(False, "link-only"), (True, "password")]:
+                    for dots in ([True] if hidden else [False, True]):
+                        end = vn.folder_shares.get((un, rem, pw, dots), -1)
+                        if end == 0 or end > now:
+                            modes.append(mode if not inherited else "inherited " + mode)
+                            break
+                if not rem:
+                    break
+                rem, _, leaf = rem.rpartition("/")
+                hidden = hidden or leaf.startswith(".")
+                inherited = True
+            if modes:
+                item["share_modes"] = sorted(set(modes))
+
+        inspect(self.vpath, ls, False)  # file actions use their parent volume
+        for item in ls["dirs"]:
+            inspect(vjoin(self.vpath, item["name"]), item, True)
 
     def tx_ls(self, ls: dict[str, Any]) -> bool:
         dirs = ls["dirs"]
@@ -7107,6 +7153,9 @@ class HttpCli(object):
             ret = "\n".join(retl)
             mime = "text/plain; charset=utf-8"
         else:
+            if "drive_shares" in self.uparam:
+                self.out_headers["Cache-Control"] = "no-store, max-age=0"
+                self._drive_shares(ls)
             [x.pop(k) for k in ["name", "dt"] for y in [dirs, files] for x in y]
 
             # nonce (tlnote: norwegian for flake as in snowflake)
