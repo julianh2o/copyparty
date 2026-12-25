@@ -434,6 +434,9 @@ class VFS(object):
         self.lim: Optional[Lim] = None  # upload limits; only set for dbv
         self.shr_src: Optional[tuple[VFS, str]] = None  # source vfs+rem of a share
         self.shr_files: set[str] = set()  # filenames to include from shr_src
+        # Active folder-share expiry by (owner, source remainder, password, dot access).
+        # Contains no link keys or passwords; rebuilt with the VFS on share changes.
+        self.folder_shares: dict[tuple[str, str, bool, bool], int] = {}
         self.shr_owner: str = ""  # uname
         self.shr_all_aps: list[tuple[str, list[VFS]]] = []
         self.aread: dict[str, list[str]] = {}
@@ -3345,6 +3348,11 @@ class AuthSrv(object):
                     shn.ls = shn._ls
                     shn.canonical = shn._canonical
                     shn.dcanonical = shn._dcanonical
+
+                if not s_nf:
+                    key = (s_un, s_rem, bool(s_pw), self.args.ed or "." in s_pr)
+                    end = s_vfs.folder_shares.get(key, s_t1)
+                    s_vfs.folder_shares[key] = max(end, s_t1) if end and s_t1 else 0
 
                 shn.shr_owner = s_un
                 shn.shr_src = (s_vfs, s_rem)

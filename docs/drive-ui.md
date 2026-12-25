@@ -3,9 +3,11 @@
 a Google-Drive-style front-end for copyparty; it is the default directory view, so
 `https://example.com/` and `https://example.com/music/2026/` open it directly
 
-it only uses the existing http api, so the server, wire protocol and permissions are unchanged:
+it uses the existing http api and permissions:
 
-* `?ls` for folder listings (including the top-level volume list)
+* `?ls&drive_shares` for folder listings (including the top-level volume list), with optional
+  Share availability and owner-only folder badges; plain `?ls` stays unchanged
+* `POST ?share` for the existing share creation API
 * up2k (json handshake + chunk posts with `X-Up2k-Hash` / `X-Up2k-Wark`) for uploads
 * `act=mkdir` / `act=login` / `act=zip` form posts, `?pw=x` to sign out
 * `?move=` (rename / move), `?delete`, `?zip`, `?th=w` thumbnails
@@ -52,6 +54,12 @@ browsers too old for the drive-ui are redirected to `<path>?legacy`
   * entries you lack permission for are hidden; single-item entries are disabled for multi-selections
   * right-click on empty space for the folder menu: new folder, upload files/folder, zip, copy link
   * becomes a bottom sheet on narrow screens
+* Share… in a single file or folder’s context menu creates a read-only link for seven days,
+  with an optional password and explicit confirmation. It is shown only when sharing is enabled
+  and the account can grant read access on the volume. Copy link still copies the existing path.
+* Folder badges summarize your own active links: direct or inherited, link-only or password.
+  No badge does not mean private: another account, a file-only link, or volume permissions
+  can grant access independently. Manage or revoke links from the classic Shares page.
 * rename (`F2`) and move (a folder picker, or drag rows onto a folder row, crumb or tree entry)
   update the view right away and roll back if the server says no; stars + recent follow along
 * delete (`Del`) hides the items right away and shows an Undo toast for 5 seconds; the actual
@@ -84,7 +92,11 @@ dedup against each other and resume each other's partial uploads
 `scripts/test/drive-smoke.js` is a playwright smoke-test against a live server (sign in, browse,
 real-path routing + back/forward, new folder, 10 MiB upload with checksum, dedup, dropped-connection
 resume, folder upload, drag-drop, paste, keyboard, thumbnails, the context menu with download / zip /
-rename / move / drag-to-move / delete + undo, desktop + phone breadcrumbs, long-press, the legacy toggle):
+rename / move / drag-to-move / delete + undo, desktop + phone breadcrumbs, long-press, the legacy toggle).
+`scripts/test/drive-share-smoke.js` covers the Share dialog and link behavior with a throwaway
+share-enabled server; see that script’s header for its fixture.
+
+To run the general smoke test:
 
 ```bash
 mkdir -p /tmp/dsmoke && python3 -m copyparty -p 3923 -e2dsa -a u1:pw1 -v /tmp/dsmoke:pub:r:rwmd,u1 &
