@@ -1,0 +1,24 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - hovudstraum
+    paths:
+      - 'copyparty/**'
+      - Dockerfile.drive
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: julianh2o/fairgrounds-infra/.github/workflows/docker-deploy.yml@main
+    with:
+      image: julianh2o/copyparty-drive
+      host: 10.10.0.13 # daphne
+      stack_path: /opt/copyparty
+      dockerfile: Dockerfile.drive
+    secrets: inherit

@@ -1,0 +1,9 @@
+# julianh2o/copyparty-drive: upstream copyparty/ac with this fork's copyparty/ package overlaid
+# (keeps upstream's bundled webdeps). Built and deployed by .github/workflows/deploy.yml.
+FROM copyparty/ac:1.20.26
+COPY copyparty /tmp/forkcopyparty
+RUN SP=$(ls -d /usr/lib/python3.*/site-packages)/copyparty \
+ && cp -a /tmp/forkcopyparty/. "$SP"/ \
+ && rm -rf /tmp/forkcopyparty \
+ && find "$SP" -name __pycache__ -type d -exec rm -rf {} + ; true
+LABEL org.opencontainers.image.source=https://github.com/julianh2o/copyparty
